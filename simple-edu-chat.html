@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Debmalya Chat Bot</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for the Glassmorphic UI */
+        .chat-container {
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            /* Background with a subtle colorful gradient for the glassy effect to stand out */
+            background: radial-gradient(circle at top right, #3b82f640, transparent), 
+                        radial-gradient(circle at bottom left, #10b98140, transparent), 
+                        #111827; /* Dark base color */
+        }
+        
+        /* Glass Panel Style for Header and Input Area */
+        .glass-panel {
+            background: rgba(31, 41, 55, 0.7); /* Gray-800 semi-transparent */
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            border: 1px solid rgba(156, 163, 175, 0.2); /* Subtle light border */
+        }
+
+        /* Glass Bubble Style for Model Messages */
+        .glass-bubble {
+            background: rgba(55, 65, 81, 0.4); /* Gray-600 highly translucent */
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            border: 1px solid rgba(156, 163, 175, 0.1);
+        }
+
+        /* Custom scrollbar for dark theme */
+        #chat-history::-webkit-scrollbar { width: 8px; }
+        #chat-history::-webkit-scrollbar-thumb { background-color: #4b5563; border-radius: 4px; }
+        #chat-history::-webkit-scrollbar-track { background-color: transparent; }
+    </style>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        'primary-dark': '#111827', // Gray-900
+                        'secondary-dark': '#1f2937', // Gray-800
+                        'accent-blue': '#3b82f6', // Blue-500
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="text-gray-100 font-sans chat-container">
+
+    <!-- Header -->
+    <header class="p-4 glass-panel shadow-2xl rounded-b-xl">
+        <h1 class="text-2xl font-bold flex items-center">
+            <svg class="w-6 h-6 mr-2 text-accent-blue" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path></svg>
+            Debmalya Assistant
+        </h1>
+        <p class="text-sm text-gray-300">Powered by Gemini 2.5 Flash</p>
+    </header>
+
+    <!-- Chat History Display -->
+    <main id="chat-history" class="flex-grow p-4 space-y-4 overflow-y-auto max-w-4xl mx-auto w-full">
+        <!-- Initial Welcome Message -->
+        <div class="flex justify-start">
+            <div class="glass-bubble text-gray-100 p-3 rounded-tr-xl rounded-bl-xl rounded-br-xl shadow-lg max-w-xs md:max-w-md lg:max-w-lg">
+                <span class="font-bold text-accent-blue">Debmalya:</span> Hello! I'm Debmalya Das, your Gemini-powered assistant. How can I help you today?
+            </div>
+        </div>
+    </main>
+
+    <!-- Input Area -->
+    <div class="p-4 glass-panel border-t border-gray-700 w-full rounded-t-xl">
+        <div class="max-w-4xl mx-auto flex gap-3">
+            <input type="text" id="user-input" placeholder="Ask anything..."
+                   class="flex-grow p-3 rounded-lg bg-gray-700/80 text-gray-100 border border-gray-600 focus:outline-none focus:ring-2 focus:ring-accent-blue transition duration-200"
+                   onkeydown="if(event.key === 'Enter') document.getElementById('send-button').click()">
+            <button id="send-button" onclick="sendMessage()"
+                    class="bg-accent-blue text-white p-3 rounded-lg font-semibold hover:bg-blue-600 transition duration-200 shadow-md flex items-center justify-center disabled:opacity-50"
+                    aria-label="Send message">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14m-7-7l7 7-7 7"></path></svg>
+            </button>
+        </div>
+        <p id="error-message" class="text-sm text-red-400 mt-2 hidden text-center">There was an error processing your request. Please try again.</p>
+    </div>
+
+    <script type="module">
+        // Global variables for API communication and history
+        const apiKey = "AIzaSyDG8Z7ajW-3FZPS6eXkEPOlPuaW6UDXTB4" // API Key is automatically provided by the environment
+        const modelName = "gemini-2.5-flash-preview-09-2025";
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+        
+        let chatHistory = [];
+        const maxRetries = 5;
+
+        // UI elements
+        const chatHistoryEl = document.getElementById('chat-history');
+        const userInputEl = document.getElementById('user-input');
+        const sendButtonEl = document.getElementById('send-button');
+        const errorMessageEl = document.getElementById('error-message');
+
+        /**
+         * Helper function to convert text with LaTeX math to standard Markdown/HTML for display.
+         */
+        function formatGeminiText(text) {
+            // Replace simple inline math $...$ with a visual cue (monospaced text)
+            text = text.replace(/\$(.*?)\$/g, (match, p1) => `<code class="bg-gray-700 px-1 rounded text-yellow-300">$$${p1}$$</code>`);
+
+            // Convert Gemini markdown to HTML
+            text = text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>'); // **bold**
+            text = text.replace(/\*(.*?)\*/g, '<em>$1</em>'); // *italic*
+            text = text.replace(/^(.*)$/gm, (line) => {
+                if (line.match(/^\s*[-\*]\s/)) { // Simple list handling
+                    return line.replace(/^\s*[-\*]\s/, '<li>') + '</li>';
+                }
+                return `<p>${line}</p>`;
+            });
+            text = text.replace(/(<\/li>)?\s*<p><\/p>\s*(<p>)?/g, ''); // Remove empty paragraphs
+
+            return text;
+        }
+
+
+        /**
+         * Adds a message to the UI.
+         * @param {string} sender - 'user' or 'model'
+         * @param {string} text - The message content
+         * @param {boolean} isLoading - Whether to show a loading animation
+         */
+        function addMessageToUI(sender, text, isLoading = false) {
+            const isUser = sender === 'user';
+            const alignment = isUser ? 'justify-end' : 'justify-start';
+            const bgColor = isUser ? 'bg-accent-blue' : 'glass-bubble'; // Use glass-bubble for model
+            const textColor = isUser ? 'text-white' : 'text-gray-100';
+            const borderRadius = isUser ? 'rounded-tl-xl rounded-bl-xl rounded-tr-xl' : 'rounded-tr-xl rounded-bl-xl rounded-br-xl';
+            const senderName = isUser ? 'You' : 'Debmalya'; // Updated name here
+            const formattedText = isUser ? text : formatGeminiText(text);
+
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `flex ${alignment}`;
+            messageDiv.innerHTML = `
+                <div class="${bgColor} ${textColor} p-3 ${borderRadius} shadow-xl max-w-xs md:max-w-md lg:max-w-lg transition duration-300">
+                    ${!isUser ? `<span class="font-bold text-accent-blue">${senderName}:</span> ` : ''}
+                    ${isLoading ? `<div class="dot-flashing"></div>` : formattedText}
+                </div>
+            `;
+            
+            // Add custom spinner CSS if loading
+            if (isLoading) {
+                const style = document.createElement('style');
+                style.textContent = `
+                    .dot-flashing {
+                        position: relative;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background-color: #f9f9f9;
+                        color: #f9f9f9;
+                        animation: dotFlashing 1s infinite linear alternate;
+                        animation-delay: .5s;
+                    }
+                    .dot-flashing::before, .dot-flashing::after {
+                        content: '';
+                        display: inline-block;
+                        position: absolute;
+                        top: 0;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background-color: #f9f9f9;
+                        color: #f9f9f9;
+                        animation: dotFlashing 1s infinite linear alternate;
+                    }
+                    .dot-flashing::before {
+                        left: -15px;
+                        animation-delay: 0s;
+                    }
+                    .dot-flashing::after {
+                        left: 15px;
+                        animation-delay: 1s;
+                    }
+                    @keyframes dotFlashing {
+                        0% { background-color: #f9f9f9; }
+                        50%, 100% { background-color: rgba(255, 255, 255, 0.2); }
+                    }
+                `;
+                document.head.appendChild(style);
+            }
+
+            chatHistoryEl.appendChild(messageDiv);
+            chatHistoryEl.scrollTop = chatHistoryEl.scrollHeight; // Scroll to bottom
+            return messageDiv;
+        }
+
+        /**
+         * Generic function to fetch with exponential backoff.
+         */
+        async function fetchWithExponentialBackoff(url, options, maxRetries) {
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (response.ok) {
+                        return response;
+                    }
+                    if (response.status >= 400 && response.status < 500) {
+                        if (response.status !== 429) {
+                            throw new Error(`Client error: ${response.statusText}`);
+                        }
+                    }
+                    const delay = Math.pow(2, i) * 1000 + (Math.random() * 1000);
+                    console.warn(`Request failed with status ${response.status}. Retrying in ${delay / 1000}s...`);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                } catch (error) {
+                    if (i === maxRetries - 1) {
+                         throw new Error(`Request failed after ${maxRetries} attempts: ${error.message}`);
+                    }
+                    console.error(`Attempt ${i + 1} failed:`, error.message);
+                }
+            }
+            throw new Error(`Failed to fetch data after ${maxRetries} attempts.`);
+        }
+
+        /**
+         * Main function to handle sending messages.
+         */
+        window.sendMessage = async function() {
+            const userText = userInputEl.value.trim();
+            if (!userText) return;
+
+            // 1. Clear input and disable button
+            userInputEl.value = '';
+            sendButtonEl.disabled = true;
+            errorMessageEl.classList.add('hidden');
+
+            // 2. Add user message to UI and history
+            addMessageToUI('user', userText);
+            chatHistory.push({ role: "user", parts: [{ text: userText }] });
+
+            // 3. Add loading message for the model response
+            const loadingMessageEl = addMessageToUI('model', '', true);
+
+            try {
+                // Construct the payload
+                const payload = {
+                    contents: chatHistory,
+                    // Updated system instruction with new name
+                    systemInstruction: {
+                        parts: [{ text: "You are a helpful and friendly AI assistant named Debmalya Das. Keep your responses concise and engaging." }]
+                    },
+                };
+
+                const options = {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                };
+
+                // 4. Call the API with exponential backoff
+                const response = await fetchWithExponentialBackoff(apiUrl, options, maxRetries);
+                const result = await response.json();
+
+                let modelResponseText = "Sorry, I couldn't generate a response. The model may have blocked the content.";
+
+                const candidate = result.candidates?.[0];
+
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    modelResponseText = candidate.content.parts[0].text;
+                } else if (result.error) {
+                    console.error("API Error:", result.error);
+                    modelResponseText = `Error: ${result.error.message || 'Unknown API Error'}`;
+                } else {
+                     console.warn("Unexpected API response structure:", result);
+                }
+
+                // 5. Update history and UI
+                chatHistory.push({ role: "model", parts: [{ text: modelResponseText }] });
+
+                // Replace the loading indicator with the actual response text
+                loadingMessageEl.querySelector('.dot-flashing').parentNode.innerHTML =
+                    `<span class="font-bold text-accent-blue">Debmalya:</span> ${formatGeminiText(modelResponseText)}`;
+
+            } catch (error) {
+                console.error("API Fetch Error:", error);
+                errorMessageEl.textContent = `A network or API error occurred: ${error.message}.`;
+                errorMessageEl.classList.remove('hidden');
+
+                // If the error occurred, remove the last user message from history
+                chatHistory.pop();
+
+                // Remove the loading indicator and show an error message in its place
+                loadingMessageEl.remove();
+                addMessageToUI('model', 'Sorry, I ran into an error while processing that. Please try rephrasing your question.', false);
+
+            } finally {
+                // 6. Re-enable input and button
+                sendButtonEl.disabled = false;
+                userInputEl.focus();
+            }
+        }
+    </script>
+
+</body>
+</html>
